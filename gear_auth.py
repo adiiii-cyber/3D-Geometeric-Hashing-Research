@@ -3,7 +3,7 @@ import numpy as np
 from sklearn.cluster import DBSCAN
 import hashlib
 #load and centre
-scene=trimesh.load(r'c:\Users\adity\Downloads\7880K29_Metal Gear - 20 Degree Pressure Angle (1).STEP')
+scene=trimesh.load("7880K29_Metal Gear - 20 Degree Pressure Angle (1).STEP")
 #extract geometry
 mesh=scene.geometry[list(scene.geometry.keys())[0]]
 print(f"Total Faces:{len(mesh.faces)}")
@@ -42,7 +42,7 @@ if slice_2d:
  print(f"FINAL ROTATION-INVARIANT HASH:{final_hash}")
  print("-----------------------------------\n")
     #visual validation
- slice_2d.show()
+ #slice_2d.show()
 else:
   print("error:could not generate 2d slice.")
 
