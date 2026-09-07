@@ -1,0 +1,11 @@
+#Windows system files
+desktop.ini
+Thumbs.db
+
+#Python cache &compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+
+#Local database 
+#gear_vault.db
