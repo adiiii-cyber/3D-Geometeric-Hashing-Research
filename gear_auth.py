@@ -1,49 +1,75 @@
 import trimesh
+import open3d as o3d
 import numpy as np
-from sklearn.cluster import DBSCAN
+from scipy.special import sph_harm
 import hashlib
-#load and centre
-scene=trimesh.load("7880K29_Metal Gear - 20 Degree Pressure Angle (1).STEP")
-#extract geometry
-mesh=scene.geometry[list(scene.geometry.keys())[0]]
-print(f"Total Faces:{len(mesh.faces)}")
-#geometric normalization
-mesh.vertices-=mesh.center_mass
-print("Mesh has been centered for rotation-invariance.")
-#slice
-slice_2d=mesh.section(plane_origin=[0,0,0],plane_normal=[0,0,1])
-if slice_2d:
-    #extract points for clustering
- flat_pts = []
- for entity in slice_2d.entities:
-  for node in entity.nodes:
-    v = slice_2d.vertices[node]
-    x = float(v[0]) if not isinstance(v[0], np.ndarray) else float(v[0][0])
-    y = float(v[1]) if not isinstance(v[1], np.ndarray) else float(v[1][0])
-    flat_pts.append([x, y])          
+import warnings
+
+# Suppress scipy warnings to keep your terminal output clean
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+def get_spherical_coordinates(points):
+    x = points[:, 0]
+    y = points[:, 1]
+    z = points[:, 2]
     
-    # to  Convert the clean list to a NumPy array
- points = np.array(flat_pts)
-
-    #  Cluster (The Tooth Counter)
- print(f"debug - Max x:{points[:,0].max()},Min x:{points[:,0].min()}")
- clustering = DBSCAN(eps=0.00016659, min_samples=40).fit(points) 
- planar_entities=slice_2d.to_planar()
- print(len(slice_2d.entities))
-
- 
-    #calculate the number of unique clusters(Teeth)
- tooth_count=len(set(clustering.labels_))-(1 if -1 in clustering.labels_ else 0)
- print(f"\n---KNOWLEDGE VECTOR(KV)---")
- print(f"STRUCTURAL INVARIANTS DETECTED :{tooth_count}Teeth")
-    #final cryptographic hash
- kv_string=f"RAD_0{{PNT:{tooth_count}}}"
- final_hash=hashlib.sha256(kv_string.encode()).hexdigest()
- print(f"FINAL ROTATION-INVARIANT HASH:{final_hash}")
- print("-----------------------------------\n")
-    #visual validation
- #slice_2d.show()
-else:
-  print("error:could not generate 2d slice.")
-
+    # Calculate radius
+    r = np.sqrt(x**2 + y**2 + z**2)
+    # Theta: Polar angle from Z axis [0, pi]
+    theta = np.arccos(z / (r + 1e-9))
+    # Phi: Azimuthal angle from X axis [-pi, pi]
+    phi = np.arctan2(y, x)
     
+    return r, theta, phi
+
+def generate_3d_hash(file_path):
+    try:
+        # 1. Load the CAD model
+        loaded_data = trimesh.load(file_path)
+        if isinstance(loaded_data, trimesh.Scene):
+            mesh = loaded_data.geometry[list(loaded_data.geometry.keys())[0]]
+        else:
+            mesh = loaded_data
+            
+        # 2. Deterministic Surface Sampling
+        # Setting a fixed seed guarantees the exact same points are picked every time
+        np.random.seed(42)
+        # Increased density to 25,000 to ensure a flawless geometric wrap
+        points, _ = trimesh.sample.sample_surface(mesh, 25000)
+        
+        pcd = o3d.geometry.PointCloud()
+        pcd.points = o3d.utility.Vector3dVector(points)
+        
+        # 3. Geometric Normalization (Translation & Scale Invariant)
+        center = pcd.get_center()
+        pcd.translate(-center)
+        
+        np_points = np.asarray(pcd.points)
+        max_radius = np.max(np.linalg.norm(np_points, axis=1))
+        np_points = np_points / (max_radius + 1e-9)
+        
+        # 4. Convert Cartesian (x,y,z) to Spherical (r, theta, phi)
+        r, theta, phi = get_spherical_coordinates(np_points)
+        
+        # 5. Compute Spherical Harmonic Energy
+        degree_l = 2 
+        energy = 0.0
+        
+        for m in range(-degree_l, degree_l + 1):
+            harmonics = sph_harm(m, degree_l, phi, theta)
+            coefficient = np.sum(r * harmonics) / len(r)
+            energy += np.abs(coefficient)**2
+            
+        # 6. Quantize the Hash Invariant
+        # Integer division absorbs any lingering 10th-decimal noise 
+        stable_energy = round(energy * 1000,1)
+        
+        kv_string = f"SHP_0{{E2:{stable_energy}}}"
+        print(f"DEBUG - Model: {file_path[-15:]} | String: {kv_string}")
+        
+        final_hash = hashlib.sha256(kv_string.encode()).hexdigest()
+        return final_hash
+        
+    except Exception as e:
+        print(f"Error processing {file_path}: {e}")
+        return None
