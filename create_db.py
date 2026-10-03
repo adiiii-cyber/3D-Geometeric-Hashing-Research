@@ -1,33 +1,48 @@
 import sqlite3
-import hashlib
+import os
+import glob
+from gear_auth import generate_3d_hash
+from datetime import datetime
 
-# 1. Generate the exact "Golden Hash" for the 20-tooth gear
-kv_string = "RAD_0{PNT:20}"
-golden_hash = hashlib.sha256(kv_string.encode()).hexdigest()
+def init_and_populate_db():
+    conn = sqlite3.connect('gear_vault.db')
+    cursor = conn.cursor()
 
-# 2. Connect to the local database (this creates gear_vault.db)
-conn = sqlite3.connect('gear_vault.db')
-cursor = conn.cursor()
+    # Create the correct table that the Streamlit app is looking for
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS cad_vault (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            filename TEXT UNIQUE,
+            reference_hash TEXT,
+            date_added TEXT
+        )
+    ''')
+    
+    # Clear old data to prevent conflicts
+    cursor.execute('DELETE FROM cad_vault')
 
-# 3. Build the secure ledger (Table)
-cursor.execute('''
-    CREATE TABLE IF NOT EXISTS authorized_gears (
-        id INTEGER PRIMARY KEY,
-        part_name TEXT NOT NULL,
-        expected_hash TEXT NOT NULL
-    )
-''')
+    print("Scanning ./testmodels/ for baseline CAD files...")
+    files = glob.glob('./testmodels/*.STEP') + glob.glob('./testmodels/*.stl')
 
-# 4. Clear out any old test data to keep the vault clean
-cursor.execute("DELETE FROM authorized_gears")
+    for file_path in files:
+        filename = os.path.basename(file_path)
+        
+        if 'invariant' in filename.lower() or 'tampered' in filename.lower():
+            continue
 
-# 5. Insert the authorized gear and its matching hash into the vault
-cursor.execute("INSERT INTO authorized_gears (part_name, expected_hash) VALUES (?, ?)", 
-               ("20_Tooth_Gear_V1", golden_hash))
+        print(f"Processing baseline model: {filename}...")
+        file_hash = generate_3d_hash(file_path)
 
-# 6. Save changes and lock the vault
-conn.commit()
-conn.close()
+        if file_hash:
+            cursor.execute('''
+                INSERT OR REPLACE INTO cad_vault (filename, reference_hash, date_added)
+                VALUES (?, ?, ?)
+            ''', (filename, file_hash, datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+            print(f"  -> Registered in Vault: {file_hash[:15]}...")
 
-print("✅ Digital Vault created successfully!")
-print(f"🔒 Locked Golden Hash for 20_Tooth_Gear_V1: {golden_hash}")
+    conn.commit()
+    conn.close()
+    print("\nDatabase populated successfully! The Vault is secured.")
+
+if __name__ == "__main__":
+    init_and_populate_db()

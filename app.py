@@ -1,202 +1,65 @@
-# import streamlit as st
-# import sqlite3
-# import hashlib
-# import trimesh
-# import numpy as np
-# from sklearn.cluster import DBSCAN
-# import tempfile
-# import os
-
-# # --- Database Verification Function ---
-# def verify_hash_in_db(generated_hash):
-#     try:
-#         conn = sqlite3.connect('gear_vault.db')
-#         cursor = conn.cursor()
-#         cursor.execute("SELECT part_name FROM authorized_gears WHERE expected_hash = ?", (generated_hash,))
-#         result = cursor.fetchone()
-#         conn.close()
-#         return result
-#     except:
-#         return None
-
-# # --- Main UI ---
-# st.set_page_config(page_title="Gear-Auth PUF Verifier", layout="centered")
-# st.title("🛡️ Cyber-Physical Part Authentication")
-# st.write("Upload your .STEP file to verify its structural integrity.")
-
-# # Accept STEP files now!
-# uploaded_file = st.file_uploader("Upload CAD File", type=["step", "stp"])
-
-# if uploaded_file is not None:
-#     st.info("Processing Geometry...")
-    
-#     # 1. Save uploaded file to a temporary file so Trimesh can read it as a STEP
-#     with tempfile.NamedTemporaryFile(delete=False, suffix=".step") as tmp:
-#         tmp.write(uploaded_file.getvalue())
-#         tmp_path = tmp.name
-
-#     try:
-#         # 2. Load and Center (Using YOUR exact original code)
-#         scene = trimesh.load(tmp_path)
-        
-#         # Handle scene vs mesh (Your line 8 logic)
-#         if isinstance(scene, trimesh.Scene):
-#             mesh = scene.geometry[list(scene.geometry.keys())[0]]
-#         else:
-#             mesh = scene
-            
-#         mesh.vertices -= mesh.center_mass
-        
-#         # 3. Slice
-#         slice_2d = mesh.section(plane_origin=[0, 0, 0], plane_normal=[0, 0, 1])
-        
-#         if slice_2d:
-#             # 4. Extract points (Using YOUR exact original code)
-#             flat_pts = []
-#             for entity in slice_2d.entities:
-#                 for node in entity.nodes:
-#                     v = slice_2d.vertices[node]
-#                     x = float(v[0]) if not isinstance(v[0], np.ndarray) else float(v[0][0])
-#                     y = float(v[1]) if not isinstance(v[1], np.ndarray) else float(v[1][0])
-#                     flat_pts.append([x, y])          
-            
-#             points = np.array(flat_pts)
-            
-#             # 5. Cluster (Using YOUR exact original hyperparameters)
-#             clustering = DBSCAN(eps=0.00016659, min_samples=40).fit(points) 
-#             tooth_count = len(set(clustering.labels_)) - (1 if -1 in clustering.labels_ else 0)
-            
-#             # 6. Final Cryptographic Hash (Using YOUR exact KV String logic)
-#             kv_string = f"RAD_0{{PNT:{tooth_count}}}"
-#             final_hash = hashlib.sha256(kv_string.encode()).hexdigest()
-            
-#             # --- UI DISPLAY ---
-#             st.subheader("Analysis Results")
-#             col1, col2 = st.columns(2)
-#             col1.metric("Structural Invariants Detected", f"{tooth_count} Teeth")
-#             col2.write(f"**Generated Hash:**\n`{final_hash[:15]}...`")
-            
-#             # 7. Database Verification
-#             st.divider()
-#             match = verify_hash_in_db(final_hash)
-            
-#             if match:
-#                 st.success(f"✅ AUTHENTICATION PASSED. Part verified as: {match[0]}")
-#             else:
-#                 st.error("🚨 AUTHENTICATION FAILED. Hash does not match any authorized parts in the vault.")
-#         else:
-#             st.error("Could not generate 2D slice.")
-            
-#     finally:
-#         # Clean up the temporary file
-#         os.remove(tmp_path)
 import streamlit as st
 import sqlite3
-import hashlib
-import trimesh
-import numpy as np
-from sklearn.cluster import DBSCAN
-import tempfile
 import os
+import time
+import tempfile
+from gear_auth import generate_3d_hash
 
+st.set_page_config(page_title="CAD Integrity Gatekeeper", layout="wide")
 
-def calculate_dynamic_eps(mesh, k=0.0001):
-    """
-    Dynamically calculates the DBSCAN epsilon (search radius) 
-    based on the total spatial volume of the 3D mesh.
-    """
-    extents = mesh.extents
-    diagonal_length = np.linalg.norm(extents)
-    dynamic_eps = diagonal_length * k
-    st.write(f"Debug Info: dynamic_eps is {dynamic_eps}")
-    return dynamic_eps
+# --- SIDEBAR: VAULT STATUS ---
+st.sidebar.title("🔐 Secure Vault Status")
+try:
+    conn = sqlite3.connect('gear_vault.db')
+    count = conn.cursor().execute("SELECT COUNT(*) FROM cad_vault").fetchone()[0]
+    st.sidebar.success(f"Database Connected\n\n**{count}** Baselines Registered")
+    conn.close()
+except:
+    st.sidebar.error("Database Offline")
 
-# --- Database Verification Function ---
-def verify_hash_in_db(generated_hash):
-    try:
-        conn = sqlite3.connect('gear_vault.db')
-        cursor = conn.cursor()
-        cursor.execute("SELECT part_name FROM authorized_gears WHERE expected_hash = ?", (generated_hash,))
-        result = cursor.fetchone()
-        conn.close()
-        return result
-    except Exception as e:
-        print(f"DB error: {e}")
-        return None
+st.sidebar.markdown("---")
+st.sidebar.subheader("Engine Parameters")
+st.sidebar.code("Sampling: 25k Points\nAlgorithm: Spherical Harmonics\nHash: SHA-256")
 
-# --- Main UI ---
-st.set_page_config(page_title="Gear-Auth PUF Verifier", layout="centered")
-st.title("🛡️ Cyber-Physical Part Authentication")
-st.write("Upload your .STEP file to verify its structural integrity.")
+# --- MAIN DASHBOARD ---
+st.title("🛡️ Cyber-Physical Security Gatekeeper")
+st.markdown("Upload a CAD file to verify its structural integrity against the immutable ledger.")
 
-uploaded_file = st.file_uploader("Upload CAD File", type=["step", "stp"])
+uploaded_file = st.file_uploader("Select CAD File (.STEP, .STL)", type=['stl', 'step'])
 
 if uploaded_file is not None:
-    st.info("Processing Geometry...")
+    start_time = time.time()
     
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".step") as tmp:
-        tmp.write(uploaded_file.getvalue())
-        tmp_path = tmp.name
+    with tempfile.NamedTemporaryFile(delete=False, suffix=f".{uploaded_file.name.split('.')[-1]}") as tmp_file:
+        tmp_file.write(uploaded_file.getvalue())
+        tmp_file_path = tmp_file.name
 
-    try:
-        scene = trimesh.load(tmp_path)
+    st.info("Extracting rotation-invariant Spherical Harmonics...")
+    computed_hash = generate_3d_hash(tmp_file_path)
+    
+    # Calculate processing latency
+    latency = round(time.time() - start_time, 2)
+    
+    if computed_hash:
+        # Display Industrial Telemetry
+        col1, col2, col3 = st.columns(3)
+        col1.metric("Extraction Latency", f"{latency} s")
+        col2.metric("Surface Coordinates", "25,000")
+        col3.metric("Harmonic Hash", f"{computed_hash[:8]}...")
         
-        if isinstance(scene, trimesh.Scene):
-            mesh = scene.geometry[list(scene.geometry.keys())[0]]
-        else:
-            mesh = scene
-            
-        mesh.vertices -= mesh.center_mass
-       
-        slice_2d = mesh.section(plane_origin=[0, 0, 0], plane_normal=[0, 0, 1])
+        st.markdown("---")
         
-        if slice_2d:
-            flat_pts = []
-            for entity in slice_2d.entities:
-                for node in entity.nodes:
-                    v = slice_2d.vertices[node]
-                    x = float(v[0]) if not isinstance(v[0], np.ndarray) else float(v[0][0])
-                    y = float(v[1]) if not isinstance(v[1], np.ndarray) else float(v[1][0])
-                    flat_pts.append([x, y])          
-            
-            points = np.array(flat_pts)
-            
-            # 4.5 Calculate Dynamic Epsilon (Bounding Box Method)
-            slice_dimensions = np.ptp(points, axis=0) 
-            slice_diagonal = np.linalg.norm(slice_dimensions)
-            k = 0.007
-            dynamic_eps = slice_diagonal * k
-            st.write(f"Debug info : dynamic eps is {dynamic_eps}")
-
-            # 5. Cluster
-            clustering = DBSCAN(eps=dynamic_eps, min_samples=40).fit(points)
-            tooth_count = len(set(clustering.labels_)) - (1 if -1 in clustering.labels_ else 0)
-                    
-            # 6. Final Cryptographic Hash
-            kv_string = f"RAD_0{{PNT:{tooth_count}}}"
-            final_hash = hashlib.sha256(kv_string.encode()).hexdigest()
-                    
-            # --- UI DISPLAY ---
-            st.subheader("Analysis Results")
-            col1, col2 = st.columns(2)
-            col1.metric("Structural Invariants Detected", f"{tooth_count} Teeth")
-            col2.write(f"**Generated Hash:**\n`{final_hash[:15]}...`")
-                    
-            # 7. Database Verification
-            st.divider()
-            match = verify_hash_in_db(final_hash)
-                    
-            if match:
-                st.success(f"✅ AUTHENTICATION PASSED. Part verified as: {match[0]}")
-            else:
-                st.error("🚨 AUTHENTICATION FAILED. Hash does not match any authorized parts in the vault.")
+        # Query the SQLite Vault
+        conn = sqlite3.connect('gear_vault.db')
+        result = conn.cursor().execute("SELECT filename, date_added FROM cad_vault WHERE reference_hash = ?", (computed_hash,)).fetchone()
+        
+        if result:
+            st.success(f"✅ **AUTHORIZED FOR PRODUCTION**")
+            st.write(f"Matched baseline **{result[0]}** (Registered: {result[1]}). Zero structural tampering detected.")
         else:
-            st.error("Could not generate 2D slice.")
-
-    except Exception as e:
-        st.error(f"An error occurred during analysis : {e}")        
-    finally:
-        os.remove(tmp_path)
-
-
+            st.error(f"🚨 **SECURITY ALERT: TAMPERING DETECTED**")
+            st.write("The geometric energy signature deviates from the vault. This file has undergone structural modification.")
             
+        conn.close()
+    
+    os.remove(tmp_file_path)
